@@ -1,19 +1,332 @@
 <!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Feed sanity check</title></head>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ENSIM Trade Center — mon tableau de bord</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e3e3e0;
+    --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --zone: rgba(120,120,120,0.10);
+    --good: #0aac23; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    .viz-root {
+      color-scheme: dark;
+      --surface-0: #111111; --surface-1: #191919; --border: #2e2e2e;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+      --zone: rgba(200,200,200,0.08);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 24px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 2px; }
+  .sub { color: var(--text-secondary); font-size: 13px; }
+  button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border);
+           background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0; }
+  .tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+  .tile { padding: 12px 14px; }
+  .tile .label { font-size: 12px; color: var(--text-secondary); }
+  .tile .value { font-size: 24px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .tile .note { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+  .up::before { content: "▲ "; color: var(--good); } .down::before { content: "▼ "; color: var(--critical); }
+  .card { padding: 16px; margin-bottom: 16px; }
+  .why { font-size: 12.5px; color: var(--text-secondary); margin: 0 0 10px; }
+  .chart { position: relative; height: 280px; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .mini { border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+  .mini .chart { height: 170px; }
+  .mini .head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+  .empty { padding: 40px 10px; text-align: center; color: var(--text-secondary); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  .num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tablewrap { max-height: 380px; overflow: auto; }
+  #error { color: var(--critical); font-size: 13px; }
+</style>
+</head>
 <body>
-  <h1>Feed sanity check — not your dashboard</h1>
-  <p>This just confirms your two feed URLs actually return real data. Your actual dashboard (return vs. baselines, risk/volatility, your product-level signal, a decision log) is a separate thing you build yourself — see below.</p>
-  <pre id="out">Loading...</pre>
+<div class="viz-root"><div class="wrap">
+
+<header>
+  <div>
+    <h1>ENSIM Trade Center — mon tableau de bord</h1>
+    <div class="sub">Stratégie : RSI (retour à la moyenne) sur une demi-vague de chaque produit · <span id="updated">chargement…</span></div>
+  </div>
+  <button id="refresh">Actualiser</button>
+</header>
+<div id="error"></div>
+
+<!-- Les chiffres clés : répondre en 5 secondes à « est-ce que ça marche ? » -->
+<div class="tiles">
+  <div class="tile"><div class="label">Valeur de mon portefeuille</div><div class="value" id="k-value">—</div><div class="note" id="k-value-note"></div></div>
+  <div class="tile"><div class="label">Écart avec le meilleur robot</div><div class="value" id="k-vsbot">—</div><div class="note" id="k-vsbot-note"></div></div>
+  <div class="tile"><div class="label">Pire chute (drawdown)</div><div class="value" id="k-dd">—</div><div class="note">depuis le début du journal</div></div>
+  <div class="tile"><div class="label">Volatilité</div><div class="value" id="k-vol">—</div><div class="note">variation moyenne par tick</div></div>
+  <div class="tile"><div class="label">Classement</div><div class="value" id="k-rank">—</div><div class="note" id="k-rank-note"></div></div>
+</div>
+
+<!-- 1. PERFORMANCE -->
+<div class="card">
+  <h2>1 · Performance : moi contre les 3 robots</h2>
+  <p class="why">Décision soutenue : « ma stratégie fait-elle mieux que le hasard ? Dois-je la garder ou la changer ? »
+    Courbes = même axe, même unité (€), donc comparables directement.</p>
+  <div class="chart"><canvas id="c-perf"></canvas></div>
+  <div class="empty" id="perf-empty" hidden>Pas encore de journal : il se remplit à chaque nouveau tick du marché une fois l'algorithme automatisé.</div>
+</div>
+
+<!-- 2. RISQUE -->
+<div class="card">
+  <h2>2 · Risque : de combien chacun est retombé sous son meilleur niveau</h2>
+  <p class="why">Décision soutenue : « mon gain vient-il avec trop de risque ? » 0 % = au plus haut ; −10 % = 10 % sous le sommet atteint.
+    Un rendement élevé avec de grosses chutes n'est pas équivalent à un rendement régulier.</p>
+  <div class="chart"><canvas id="c-risk"></canvas></div>
+  <div class="empty" id="risk-empty" hidden>Pas encore de journal.</div>
+</div>
+
+<!-- 3. SIGNAL PAR PRODUIT -->
+<div class="card">
+  <h2>3 · Signal par produit : le RSI que mon algorithme utilise</h2>
+  <p class="why">Décision soutenue : « que va faire mon algo au prochain tick, et est-ce cohérent ? »
+    Sous 30 = survendu → achat ; au-dessus de 70 = suracheté → vente ; zone grisée = neutre. Calculé ici avec exactement la même formule que <code>algorithm.py</code>.</p>
+  <div class="grid3" id="signals"></div>
+</div>
+
+<!-- 4. JOURNAL DE DÉCISIONS -->
+<div class="card">
+  <h2>4 · Journal de décisions</h2>
+  <p class="why">Ce que mon algorithme a décidé à chaque tick, et pourquoi (signal positif = achat, négatif = vente, en centaines d'unités).</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Date du tick</th><th>Tick</th><th>Raison (A / B / C)</th><th class="num">Valeur</th></tr></thead>
+    <tbody id="journal"></tbody>
+  </table></div>
+  <div class="empty" id="journal-empty" hidden>Pas encore de décision enregistrée.</div>
+</div>
+
+</div></div>
+
 <script>
-const MARKET_URL = "PASTE_YOUR_MARKET_URL_HERE";
-const HOLDINGS_URL = "PASTE_YOUR_HOLDINGS_URL_HERE";
-Promise.all([fetch(MARKET_URL).then(r => r.json()), fetch(HOLDINGS_URL).then(r => r.json())])
-  .then(([market, holdings]) => {
-    document.getElementById('out').textContent =
-      'MARKET:\n' + JSON.stringify(market, null, 2) + '\n\nHOLDINGS:\n' + JSON.stringify(holdings, null, 2);
-  })
-  .catch(err => { document.getElementById('out').textContent = 'Could not load data: ' + err; });
+// ---------- Sources de données ----------
+const BASE = "https://raw.githubusercontent.com/exofri/ensim-trade-center/refs/heads/main";
+const MY_ID = "omar-elmoujahid";
+const URLS = {
+  market: BASE + "/docs/data/market.json",
+  leaderboard: BASE + "/docs/data/leaderboard.json",
+  holdings: BASE + "/traders/" + MY_ID + "/holdings.json",
+  journal: "data/journal.json",               // écrit par algorithm.py dans MON dépôt
+};
+const FENETRE = { A: 48, B: 97, C: 24 };     // durée d'une vague (notebook, étape 5)
+const SERIES = [                              // ordre fixe : la couleur suit l'entité
+  { key: "me",            label: "Moi",               color: "--series-1" },
+  { key: "random_trader", label: "Robot trader",      color: "--series-2" },
+  { key: "random_buyer",  label: "Robot acheteur",    color: "--series-3" },
+  { key: "random_seller", label: "Robot vendeur",     color: "--series-4" },
+];
+
+const css = n => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(n).trim();
+const eur = v => v == null ? "—" : v.toLocaleString("fr-FR", { maximumFractionDigits: 0 }) + " €";
+const pct = (v, d = 1) => v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(d).replace(".", ",") + " %";
+const getJSON = url => fetch(url + (url.includes("?") ? "&" : "?") + "v=" + Date.now()).then(r => {
+  if (!r.ok) throw new Error(url.split("/").slice(-2).join("/") + " → HTTP " + r.status);
+  return r.json();
+});
+
+// Même RSI que algorithm.py (demi-vague)
+function rsi(prices, product) {
+  const n = Math.max(2, Math.floor(FENETRE[product] / 2));
+  if (prices.length < n + 1) return null;
+  const w = prices.slice(-n - 1);
+  let up = 0, down = 0;
+  for (let i = 1; i < w.length; i++) { const d = w[i] - w[i - 1]; if (d > 0) up += d; else down -= d; }
+  if (down === 0) return 100;
+  return 100 - 100 / (1 + up / down);
+}
+function drawdown(values) {
+  let peak = -Infinity;
+  return values.map(v => { if (v == null) return null; peak = Math.max(peak, v); return (v / peak - 1) * 100; });
+}
+
+// ---------- Graphiques ----------
+const charts = {};
+function baseOptions(yFmt, extra = {}) {
+  const text = css("--text-secondary"), grid = css("--grid");
+  return Object.assign({
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: "index", intersect: false },
+    layout: { padding: { right: 115 } },
+    plugins: {
+      legend: { position: "top", align: "start", labels: { color: css("--text-primary"), boxWidth: 12, boxHeight: 2 } },
+      tooltip: { callbacks: { label: c => ` ${c.dataset.label} : ${yFmt(c.parsed.y)}` } },
+    },
+    scales: {
+      x: { ticks: { color: text, maxTicksLimit: 8 }, grid: { display: false }, title: { display: true, text: "tick du marché", color: text } },
+      y: { ticks: { color: text, callback: yFmt }, grid: { color: grid }, border: { display: false } },
+    },
+  }, extra);
+}
+// Étiquette directe au bout de chaque courbe (l'identité ne repose pas que sur la couleur)
+const endLabels = {
+  id: "endLabels",
+  afterDatasetsDraw(chart) {
+    const { ctx } = chart;
+    ctx.save(); ctx.font = "12px system-ui"; ctx.fillStyle = css("--text-primary"); ctx.textBaseline = "middle";
+    const used = [];
+    chart.data.datasets.forEach((ds, i) => {
+      const meta = chart.getDatasetMeta(i); if (meta.hidden) return;
+      const pts = meta.data.filter((p, j) => ds.data[j] != null); const last = pts[pts.length - 1]; if (!last) return;
+      let y = last.y; while (used.some(u => Math.abs(u - y) < 13)) y += 13; used.push(y);
+      ctx.fillText(ds.label, last.x + 8, y);
+    });
+    ctx.restore();
+  },
+};
+function lineChart(id, labels, datasets, yFmt, extra) {
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart(document.getElementById(id), {
+    type: "line", data: { labels, datasets }, options: baseOptions(yFmt, extra), plugins: [endLabels],
+  });
+}
+const ds = (s, data) => ({
+  label: s.label, data, borderColor: css(s.color), backgroundColor: css(s.color),
+  borderWidth: s.key === "me" ? 2.5 : 2, pointRadius: 0, pointHoverRadius: 5, tension: 0.15, spanGaps: true,
+});
+
+// Zones 30/70 du RSI
+const rsiZones = {
+  id: "rsiZones",
+  beforeDatasetsDraw(chart) {
+    const { ctx, chartArea: a, scales: { y } } = chart;
+    ctx.save(); ctx.fillStyle = css("--zone");
+    ctx.fillRect(a.left, y.getPixelForValue(70), a.right - a.left, y.getPixelForValue(30) - y.getPixelForValue(70));
+    ctx.restore();
+  },
+};
+
+// ---------- Rendu ----------
+function renderSignals(market, journal) {
+  const box = document.getElementById("signals"); box.innerHTML = "";
+  const hist = market.history.slice(-150);                // ~150 derniers ticks
+  const lastDecision = journal.length ? journal[journal.length - 1].decision : null;
+  market.products.forEach(p => {
+    const all = market.history.map(r => r[p]);
+    const offset = market.history.length - hist.length;
+    const series = hist.map((r, i) => { const v = rsi(all.slice(0, offset + i + 1), p); return v == null ? null : +v.toFixed(1); });
+    const now = series[series.length - 1];
+    const sig = now == null ? 0 : Math.max(-1, Math.min(1, (50 - now) / 50));
+    const action = sig > 0.05 ? "achat" : sig < -0.05 ? "vente" : "neutre";
+    const dec = lastDecision ? ` · dernière décision enregistrée : ${lastDecision[p] > 0 ? "+" : ""}${lastDecision[p]}` : "";
+    const div = document.createElement("div"); div.className = "mini";
+    div.innerHTML = `<div class="head"><b>Produit ${p}</b><span>prix ${all[all.length - 1].toFixed(3)}</span></div>
+      <div class="sub">RSI ${now == null ? "—" : now.toFixed(0)} → signal ${sig > 0 ? "+" : ""}${sig.toFixed(2)} (${action})${dec}</div>
+      <div class="chart"><canvas id="c-rsi-${p}"></canvas></div>`;
+    box.appendChild(div);
+    const id = "c-rsi-" + p;
+    if (charts[id]) charts[id].destroy();
+    charts[id] = new Chart(document.getElementById(id), {
+      type: "line",
+      data: { labels: hist.map(r => r.t), datasets: [{ label: "RSI " + p, data: series, borderColor: css("--series-1"),
+              borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.1, spanGaps: true }] },
+      options: Object.assign(baseOptions(v => Math.round(v)), {
+        layout: { padding: 0 },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => ` RSI : ${c.parsed.y.toFixed(0)}` } } },
+        scales: {
+          x: { ticks: { color: css("--text-secondary"), maxTicksLimit: 5 }, grid: { display: false } },
+          y: { min: 0, max: 100, ticks: { color: css("--text-secondary"), stepSize: 30, callback: v => [0, 30, 70, 100].includes(v) ? v : "" },
+               afterBuildTicks: ax => { ax.ticks = [0, 30, 70, 100].map(v => ({ value: v })); },
+               grid: { color: css("--grid") }, border: { display: false } },
+        },
+      }),
+      plugins: [rsiZones],
+    });
+  });
+}
+
+function renderPerformance(journal) {
+  const has = journal.length >= 1;
+  document.getElementById("perf-empty").hidden = has; document.getElementById("risk-empty").hidden = has;
+  document.getElementById("c-perf").parentElement.hidden = !has; document.getElementById("c-risk").parentElement.hidden = !has;
+  if (!has) return;
+  const labels = journal.map(j => j.t);
+  const values = {
+    me: journal.map(j => j.my_value),
+    random_trader: journal.map(j => j.baselines?.random_trader ?? null),
+    random_buyer: journal.map(j => j.baselines?.random_buyer ?? null),
+    random_seller: journal.map(j => j.baselines?.random_seller ?? null),
+  };
+  lineChart("c-perf", labels, SERIES.map(s => ds(s, values[s.key])), v => eur(v));
+  lineChart("c-risk", labels, SERIES.map(s => ds(s, drawdown(values[s.key]).map(v => v == null ? null : +v.toFixed(2)))),
+            v => pct(v), { });
+  charts["c-risk"].options.scales.y.max = 0; charts["c-risk"].update();
+
+  // Chiffres clés
+  const me = values.me, first = me[0], last = me[me.length - 1];
+  const dd = Math.min(...drawdown(me));
+  const rets = me.slice(1).map((v, i) => v / me[i] - 1);
+  const mean = rets.reduce((a, b) => a + b, 0) / (rets.length || 1);
+  const vol = rets.length > 1 ? Math.sqrt(rets.reduce((a, r) => a + (r - mean) ** 2, 0) / (rets.length - 1)) * 100 : null;
+  const lastJ = journal[journal.length - 1];
+  const bots = Object.entries(lastJ.baselines || {});
+  const best = bots.sort((a, b) => b[1] - a[1])[0];
+  setTile("k-dd", pct(dd));
+  setTile("k-vol", vol == null ? "—" : "±" + vol.toFixed(2).replace(".", ",") + " %");
+  if (best) {
+    const gap = (last / best[1] - 1) * 100;
+    setTile("k-vsbot", pct(gap), gap >= 0 ? "up" : "down");
+    document.getElementById("k-vsbot-note").textContent = `meilleur robot : ${SERIES.find(s => s.key === best[0])?.label || best[0]} (${eur(best[1])})`;
+  }
+  document.getElementById("k-value-note").textContent = journal.length > 1 ? `${pct((last / first - 1) * 100)} depuis le 1er tick du journal` : "1er tick du journal";
+}
+
+function renderJournal(journal) {
+  document.getElementById("journal-empty").hidden = journal.length > 0;
+  document.getElementById("journal").innerHTML = journal.slice().reverse().map(j => `
+    <tr><td>${j.market_time ? new Date(j.market_time).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "—"}</td>
+        <td>${j.t}</td>
+        <td>${Object.values(j.reason || {}).join("<br>")}</td>
+        <td class="num">${eur(j.my_value)}</td></tr>`).join("");
+}
+
+function setTile(id, text, cls) { const el = document.getElementById(id); el.textContent = text; el.className = "value" + (cls ? " " + cls : ""); }
+
+async function load() {
+  document.getElementById("error").textContent = "";
+  const [market, board, holdings, journal] = await Promise.all([
+    getJSON(URLS.market),
+    getJSON(URLS.leaderboard).catch(() => null),
+    getJSON(URLS.holdings).catch(e => { document.getElementById("error").textContent = "Portefeuille introuvable (" + e.message + ") — inscription pas encore active ?"; return null; }),
+    getJSON(URLS.journal).catch(() => []),
+  ]);
+  document.getElementById("updated").textContent = "marché mis à jour le " + new Date(market.generated_at).toLocaleString("fr-FR");
+
+  if (holdings) {
+    const last = market.history[market.history.length - 1];
+    const value = holdings.money + market.products.reduce((s, p) => s + (holdings.products?.[p] || 0) * last[p], 0);
+    setTile("k-value", eur(value));
+  }
+  if (board) {
+    const rows = board.leaderboard || [];
+    const i = rows.findIndex(r => r.id === MY_ID);
+    setTile("k-rank", i >= 0 ? `${i + 1} / ${rows.length}` : "—");
+    document.getElementById("k-rank-note").textContent = i >= 0 ? "classement officiel (robots inclus)" : "pas encore dans le classement";
+  }
+  renderPerformance(journal);
+  renderSignals(market, journal);
+  renderJournal(journal);
+}
+
+document.getElementById("refresh").onclick = () => load().catch(e => document.getElementById("error").textContent = e.message);
+load().catch(e => document.getElementById("error").textContent = "Erreur de chargement : " + e.message);
 </script>
 </body>
 </html>
