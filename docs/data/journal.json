@@ -1792,5 +1792,44 @@
   },
   "rank": 11,
   "n_traders": 23
+ },
+ {
+  "t": 444,
+  "market_time": "2026-12-20T01:36:36Z",
+  "logged_at": "2026-12-20T05:28:31Z",
+  "prices": {
+   "A": 5.5707,
+   "B": 11.5746,
+   "C": 0.7356
+  },
+  "rsi": {
+   "A": 94.9,
+   "B": 42.3,
+   "C": 29.0
+  },
+  "decision": {
+   "A": -0.897,
+   "B": 0.155,
+   "C": 0.421
+  },
+  "reason": {
+   "A": "A : RSI 95 (suracheté) -> vendre 90 u.",
+   "B": "B : RSI 42 (neutre) -> acheter 16 u.",
+   "C": "C : RSI 29 (survendu) -> acheter 42 u."
+  },
+  "money": 903.3,
+  "stocks": {
+   "A": 1053.5,
+   "B": 1109.7,
+   "C": 1408.0
+  },
+  "my_value": 20652.09,
+  "baselines": {
+   "random_trader": 19627.42,
+   "random_buyer": 18818.23,
+   "random_seller": 18005.8
+  },
+  "rank": 11,
+  "n_traders": 23
  }
 ]
